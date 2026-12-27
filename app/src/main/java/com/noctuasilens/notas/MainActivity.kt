@@ -283,8 +283,8 @@ class MainActivity : FragmentActivity() {
                                             securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
                                             securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
                                             supportEmail = "soporte@noctuasecurity.org",
-                                            privacyPolicyUrl = "https://racostam4.github.io/NoctuaNotas/privacy.html",
-                                            repositoryUrl = "https://github.com/RacostaM4/NoctuaNotas",
+                                            privacyPolicyUrl = "https://racostam4.github.io/Pluma/privacy.html",
+                                            repositoryUrl = "https://github.com/RacostaM4/Pluma",
                                             faqsEs = listOf(
                                                 NoctuaFaqItem(
                                                     "¿Cómo se protegen mis notas e imágenes?",
