@@ -1,11 +1,14 @@
 package com.noctuasilens.notas.ui.editor
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.net.Uri
+import android.speech.RecognizerIntent
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -54,16 +57,22 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Label
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -106,6 +115,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -129,6 +139,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.noctuasilens.core.design.NoctuaCard
 import com.noctuasilens.core.design.NoctuaPrimaryButton
 import com.noctuasilens.core.design.NoctuaThemeTokens
+import com.noctuasilens.notas.R
 import com.noctuasilens.notas.data.media.EncryptedMediaStore
 import com.noctuasilens.notas.domain.model.ChecklistItem
 import com.noctuasilens.notas.domain.model.ImageAttachment
@@ -136,11 +147,15 @@ import com.noctuasilens.notas.domain.model.NoteAccentColor
 import com.noctuasilens.notas.domain.model.NoteCategory
 import com.noctuasilens.notas.domain.model.NoteDocument
 import com.noctuasilens.notas.domain.model.NoteFontStyle
+import com.noctuasilens.notas.domain.model.NoteRetentionPolicy
+import com.noctuasilens.notas.domain.model.NoteRevision
 import com.noctuasilens.notas.domain.model.NoteTextSize
 import com.noctuasilens.notas.domain.model.VoiceAttachment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
@@ -160,6 +175,8 @@ fun NoteEditorScreen(
     onStopVoiceRecording: () -> Unit,
     onCancelVoiceRecording: () -> Unit,
     onRemoveVoiceNote: (String) -> Unit,
+    onRestoreRevision: (NoteRevision) -> Unit = {},
+    onSetExpiration: (Long?) -> Unit = {},
     onDeleteNote: () -> Unit,
     onBack: () -> Unit,
     flagSecureEnabled: Boolean = true
@@ -178,6 +195,9 @@ fun NoteEditorScreen(
     var isPreviewMode by remember(note.id) { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
+    var showSketchDialog by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showExpiryMenu by remember { mutableStateOf(false) }
     var zoomedImageId by remember { mutableStateOf<String?>(null) }
 
     var bodyFieldValue by remember(note.id) {
@@ -312,6 +332,42 @@ fun NoteEditorScreen(
         }
     }
 
+    val offlineDictationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val dictated = matches?.firstOrNull()?.trim().orEmpty()
+            if (dictated.isNotEmpty()) {
+                val base = bodyFieldValue.text
+                val separator = if (base.isEmpty() || base.endsWith('\n') || base.endsWith(' ')) "" else " "
+                val updatedText = base + separator + dictated
+                bodyFieldValue = TextFieldValue(
+                    text = updatedText,
+                    selection = TextRange(updatedText.length)
+                )
+                onUpdateNote { it.copy(body = updatedText) }
+            }
+        }
+    }
+
+    fun launchOfflineDictation() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, context.getString(R.string.editor_dictate_action))
+        }
+        val launched = runCatching {
+            offlineDictationLauncher.launch(intent)
+        }
+        if (launched.isFailure) {
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.dictation_unavailable))
+            }
+        }
+    }
+
     fun applyFormatting(transform: (TextFieldValue) -> TextFieldValue) {
         if (isPreviewMode) {
             isPreviewMode = false
@@ -362,6 +418,56 @@ fun NoteEditorScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showHistorySheet = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = stringResource(R.string.editor_history_action),
+                            tint = if (note.revisions.isNotEmpty()) noteAccentColor else colors.textSecondary
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { showExpiryMenu = true }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Timer,
+                                contentDescription = stringResource(R.string.editor_expiry_action),
+                                tint = if (note.expiresAtMillis != null) colors.warning else colors.textSecondary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showExpiryMenu,
+                            onDismissRequest = { showExpiryMenu = false },
+                            modifier = Modifier.background(colors.surfaceElevated)
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.expiry_off), color = colors.textPrimary) },
+                                onClick = {
+                                    showExpiryMenu = false
+                                    onSetExpiration(null)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.expiry_1h), color = colors.textPrimary) },
+                                onClick = {
+                                    showExpiryMenu = false
+                                    onSetExpiration(NoteRetentionPolicy.EXPIRY_ONE_HOUR_MS)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.expiry_24h), color = colors.textPrimary) },
+                                onClick = {
+                                    showExpiryMenu = false
+                                    onSetExpiration(NoteRetentionPolicy.EXPIRY_TWENTY_FOUR_HOURS_MS)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.expiry_7d), color = colors.textPrimary) },
+                                onClick = {
+                                    showExpiryMenu = false
+                                    onSetExpiration(NoteRetentionPolicy.EXPIRY_SEVEN_DAYS_MS)
+                                }
+                            )
+                        }
+                    }
                     IconButton(onClick = { isPreviewMode = !isPreviewMode }) {
                         Icon(
                             imageVector = if (isPreviewMode) Icons.Outlined.Edit else Icons.Outlined.Visibility,
@@ -413,6 +519,8 @@ fun NoteEditorScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
+                onOpenSketch = { showSketchDialog = true },
+                onDictateOffline = { launchOfflineDictation() },
                 onToggleVoice = {
                     if (isRecordingVoice) {
                         onStopVoiceRecording()
@@ -508,27 +616,28 @@ fun NoteEditorScreen(
                     color = colors.surface,
                     border = BorderStroke(1.dp, colors.border)
                 ) {
-                    val renderedBody = remember(note.body, noteAccentColor, colors.textPrimary) {
-                        parseFormattedNoteBody(
+                    if (note.body.isBlank()) {
+                        Text(
+                            text = "Sin contenido todavía. Toca para escribir…",
+                            modifier = Modifier.padding(14.dp),
+                            style = TextStyle(
+                                color = colors.textMuted,
+                                fontSize = note.textSize.bodySp.sp,
+                                lineHeight = (note.textSize.bodySp * 1.48f).sp,
+                                fontFamily = selectedFontFamily
+                            )
+                        )
+                    } else {
+                        MarkdownNoteRenderer(
                             raw = note.body,
-                            headingColor = noteAccentColor,
-                            baseColor = colors.textPrimary
+                            accentColor = noteAccentColor,
+                            fontFamily = selectedFontFamily,
+                            bodySizeSp = note.textSize.bodySp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp)
                         )
                     }
-                    Text(
-                        text = if (note.body.isBlank()) {
-                            AnnotatedString("Sin contenido todavía. Toca para escribir…")
-                        } else {
-                            renderedBody
-                        },
-                        modifier = Modifier.padding(14.dp),
-                        style = TextStyle(
-                            color = if (note.body.isBlank()) colors.textMuted else colors.textPrimary,
-                            fontSize = note.textSize.bodySp.sp,
-                            lineHeight = (note.textSize.bodySp * 1.48f).sp,
-                            fontFamily = selectedFontFamily
-                        )
-                    )
                 }
             } else {
                 BasicTextField(
@@ -605,6 +714,19 @@ fun NoteEditorScreen(
                 )
             }
 
+            // Encrypted Freehand Sketch / Signature preview
+            val currentSketch = note.sketchData
+            if (!currentSketch.isNullOrBlank()) {
+                SketchPreviewCard(
+                    sketchData = currentSketch,
+                    accentColor = noteAccentColor,
+                    onEdit = { showSketchDialog = true },
+                    onRemove = {
+                        onUpdateNote { it.copy(sketchData = null) }
+                    }
+                )
+            }
+
             // Encrypted Images gallery strip
             if (note.images.isNotEmpty()) {
                 EncryptedImagesSection(
@@ -675,6 +797,28 @@ fun NoteEditorScreen(
             },
             onCreateCategory = onCreateCategory,
             onDismiss = { showCategorySheet = false }
+        )
+    }
+
+    if (showSketchDialog) {
+        SketchCanvasDialog(
+            initialSketchData = note.sketchData,
+            onSave = { encodedSketch ->
+                onUpdateNote { it.copy(sketchData = encodedSketch) }
+                showSketchDialog = false
+            },
+            onDismiss = { showSketchDialog = false }
+        )
+    }
+
+    if (showHistorySheet) {
+        RevisionHistorySheet(
+            revisions = note.revisions,
+            onRestore = { revision ->
+                onRestoreRevision(revision)
+                showHistorySheet = false
+            },
+            onDismiss = { showHistorySheet = false }
         )
     }
 
@@ -858,6 +1002,8 @@ private fun QuickFormattingToolbar(
     onBullet: () -> Unit,
     onAddChecklist: () -> Unit,
     onPickImage: () -> Unit,
+    onOpenSketch: () -> Unit,
+    onDictateOffline: () -> Unit,
     onToggleVoice: () -> Unit
 ) {
     val colors = NoctuaThemeTokens.colors
@@ -890,6 +1036,16 @@ private fun QuickFormattingToolbar(
                 icon = Icons.Outlined.Image,
                 label = "Foto",
                 onClick = onPickImage
+            )
+            ToolbarIconChip(
+                icon = Icons.Outlined.Draw,
+                label = stringResource(R.string.editor_sketch_action),
+                onClick = onOpenSketch
+            )
+            ToolbarIconChip(
+                icon = Icons.Outlined.RecordVoiceOver,
+                label = stringResource(R.string.editor_dictate_action),
+                onClick = onDictateOffline
             )
             ToolbarIconChip(
                 icon = if (isRecordingVoice) Icons.Filled.Stop else Icons.Outlined.Mic,
@@ -1536,6 +1692,93 @@ private fun CategoryOptionRow(
                     modifier = Modifier.size(18.dp)
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RevisionHistorySheet(
+    revisions: List<NoteRevision>,
+    onRestore: (NoteRevision) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = NoctuaThemeTokens.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val formatter = remember { SimpleDateFormat("d MMM, HH:mm:ss", Locale.getDefault()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = colors.surfaceElevated
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.revisions_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = colors.textPrimary
+            )
+
+            if (revisions.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.revisions_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(vertical = 16.dp)
+                )
+            } else {
+                revisions.forEach { revision ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.border)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = formatter.format(Date(revision.timestampMillis)),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.primary
+                                )
+                                Text(
+                                    text = revision.title.ifBlank { revision.body.lineSequence().firstOrNull().orEmpty() }
+                                        .ifBlank { "…" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(onClick = { onRestore(revision) }) {
+                                Text(
+                                    text = stringResource(R.string.revisions_restore),
+                                    color = colors.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

@@ -2,6 +2,8 @@ package com.noctuasilens.notas.data.preferences
 
 import android.content.Context
 import androidx.core.content.edit
+import com.noctuasilens.core.crypto.DuressPinManager
+import com.noctuasilens.core.crypto.DuressPinRecord
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.notas.domain.model.NotesSettings
@@ -51,8 +53,24 @@ class NotesSettingsStore(context: Context) {
             onboardingCompleted = prefs.getBoolean(
                 KEY_ONBOARDING_COMPLETED,
                 defaults.onboardingCompleted
-            )
+            ),
+            duressPinConfigured = loadDuressPinRecord() != null
         )
+    }
+
+    fun loadDuressPinRecord(): DuressPinRecord? {
+        val raw = prefs.getString(KEY_DURESS_PIN_RECORD, null)
+        return DuressPinManager.decode(raw)
+    }
+
+    fun saveDuressPinRecord(record: DuressPinRecord?) {
+        prefs.edit {
+            if (record == null) {
+                remove(KEY_DURESS_PIN_RECORD)
+            } else {
+                putString(KEY_DURESS_PIN_RECORD, DuressPinManager.encode(record))
+            }
+        }
     }
 
     fun save(settings: NotesSettings) {
@@ -76,5 +94,6 @@ class NotesSettingsStore(context: Context) {
         private const val KEY_FLAG_SECURE_ENABLED = "flag_secure_enabled"
         private const val KEY_ANTI_PEEPING_ENABLED = "anti_peeping_enabled"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        private const val KEY_DURESS_PIN_RECORD = "duress_pin_record"
     }
 }

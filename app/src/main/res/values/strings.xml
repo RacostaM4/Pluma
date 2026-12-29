@@ -1,3 +1,35 @@
 <resources>
     <string name="app_name">Pluma</string>
+    <string name="tile_quick_note">Nota rápida</string>
+    <string name="shortcut_new_note_short">Nueva nota</string>
+    <string name="shortcut_new_note_long">Crear nota cifrada</string>
+    <string name="shortcut_new_voice_short">Nota de voz</string>
+    <string name="shortcut_new_voice_long">Dictar nota offline</string>
+    <string name="editor_sketch_action">Boceto</string>
+    <string name="editor_history_action">Historial</string>
+    <string name="editor_expiry_action">Autodestrucción</string>
+    <string name="editor_dictate_action">Dictar</string>
+    <string name="dictation_unavailable">No hay motor de voz offline instalado en el dispositivo</string>
+    <string name="expiry_off">Desactivado</string>
+    <string name="expiry_1h">1 hora</string>
+    <string name="expiry_24h">24 horas</string>
+    <string name="expiry_7d">7 días</string>
+    <string name="revisions_title">Historial de revisiones</string>
+    <string name="revisions_empty">Aún no hay revisiones guardadas para esta nota.</string>
+    <string name="revisions_restore">Restaurar</string>
+    <string name="sketch_title">Boceto / Firma cifrada</string>
+    <string name="sketch_undo">Deshacer</string>
+    <string name="sketch_clear">Limpiar</string>
+    <string name="sketch_save">Guardar</string>
+    <string name="sketch_cancel">Cancelar</string>
+    <string name="pin_section_title">PIN de acceso y coacción</string>
+    <string name="pin_configure">Configurar PIN / PIN de pánico</string>
+    <string name="pin_update">Actualizar PIN / PIN de pánico</string>
+    <string name="pin_remove">Eliminar PIN de acceso</string>
+    <string name="pin_unlock_title">Desbloquear con PIN</string>
+    <string name="pin_invalid">PIN incorrecto</string>
+    <string name="pin_primary_label">PIN principal (mín. 4 dígitos)</string>
+    <string name="pin_duress_label">PIN de pánico opcional (abre bóveda vacía)</string>
+    <string name="pin_saved">PIN guardado de forma segura</string>
+    <string name="pin_removed">PIN eliminado</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.noctuasilens.notas
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.noctuasilens.core.crypto.DuressPinOutcome
 import com.noctuasilens.core.design.NoctuaTheme
 import com.noctuasilens.core.design.branding.NoctuaAppBrand
 import com.noctuasilens.core.design.branding.NoctuaBrandShowcase
@@ -46,8 +48,11 @@ import com.noctuasilens.core.design.designsystem.NoctuaHalftoneBackground
 import com.noctuasilens.core.design.designsystem.NoctuaHaptics
 import com.noctuasilens.core.security.AuthResult
 import com.noctuasilens.core.security.BiometricLockHelper
+import com.noctuasilens.core.security.NoctuaShortcutHelper
+import com.noctuasilens.core.security.NoctuaShortcutSpec
 import com.noctuasilens.core.security.SecureScreenEffect
 import com.noctuasilens.notas.data.security.AntiPeepingMonitor
+import com.noctuasilens.notas.service.PlumaQuickNoteTileService
 import com.noctuasilens.notas.ui.editor.NoteEditorScreen
 import com.noctuasilens.notas.ui.home.NotesHomeScreen
 import com.noctuasilens.notas.ui.lock.VaultLockScreen
@@ -60,10 +65,13 @@ import com.noctuasilens.notas.ui.viewmodel.NotesViewModel
 class MainActivity : FragmentActivity() {
 
     private val viewModel: NotesViewModel by viewModels()
+    private var pendingQuickNote by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        publishAppShortcuts()
+        handleLaunchIntent(intent)
         setContent {
             val uiState by viewModel.uiState.collectAsState()
             var showSplash by rememberSaveable { mutableStateOf(true) }
@@ -172,12 +180,28 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                            LaunchedEffect(Unit) {
-                                requestBiometricUnlock()
+                            LaunchedEffect(uiState.settings.biometricLockEnabled) {
+                                if (uiState.settings.biometricLockEnabled) {
+                                    requestBiometricUnlock()
+                                }
                             }
 
                             VaultLockScreen(
                                 onRequestUnlock = requestBiometricUnlock,
+                                biometricEnabled = uiState.settings.biometricLockEnabled,
+                                pinEnabled = uiState.settings.duressPinConfigured,
+                                onSubmitPin = { candidate ->
+                                    when (viewModel.verifyPinUnlock(candidate)) {
+                                        DuressPinOutcome.PRIMARY_UNLOCK,
+                                        DuressPinOutcome.DURESS_UNLOCK -> {
+                                            NoctuaHaptics.securityConfirm(this@MainActivity)
+                                        }
+                                        DuressPinOutcome.INVALID -> {
+                                            NoctuaHaptics.caution(this@MainActivity)
+                                            lockStatusMessage = getString(R.string.pin_invalid)
+                                        }
+                                    }
+                                },
                                 statusMessage = lockStatusMessage
                             )
                         }
@@ -195,6 +219,12 @@ class MainActivity : FragmentActivity() {
                         }
 
                         else -> {
+                            LaunchedEffect(pendingQuickNote, uiState.isLocked) {
+                                if (pendingQuickNote && !uiState.isLocked) {
+                                    pendingQuickNote = false
+                                    viewModel.openNewNote()
+                                }
+                            }
                             when (uiState.activeScreen) {
                                 ActiveScreen.HOME -> {
                                     NotesHomeScreen(
@@ -232,6 +262,8 @@ class MainActivity : FragmentActivity() {
                                             onStopVoiceRecording = viewModel::stopVoiceRecording,
                                             onCancelVoiceRecording = viewModel::cancelVoiceRecording,
                                             onRemoveVoiceNote = viewModel::removeVoiceNote,
+                                            onRestoreRevision = viewModel::restoreRevision,
+                                            onSetExpiration = viewModel::setNoteExpiration,
                                             onDeleteNote = { viewModel.deleteNote(editingNote.id) },
                                             onBack = viewModel::closeEditor,
                                             flagSecureEnabled = uiState.settings.flagSecureEnabled
@@ -255,6 +287,8 @@ class MainActivity : FragmentActivity() {
                                         onAutoLockChanged = viewModel::updateAutoLockTimeout,
                                         onFlagSecureChanged = viewModel::updateFlagSecure,
                                         onAntiPeepingChanged = viewModel::updateAntiPeeping,
+                                        onConfigureDuressPin = viewModel::configureDuressPin,
+                                        onClearDuressPin = viewModel::clearDuressPin,
                                         onExportBackup = viewModel::exportBackupBytes,
                                         onImportBackup = viewModel::importBackupBytes,
                                         onReplayOnboarding = viewModel::replayOnboarding,
@@ -278,8 +312,8 @@ class MainActivity : FragmentActivity() {
                                         NoctuaAboutConfig(
                                             brand = NoctuaAppBrand.PLUMA,
                                             appName = "Pluma",
-                                            versionName = "0.1.1-alpha",
-                                            versionCode = 2,
+                                            versionName = "0.2.0-alpha",
+                                            versionCode = 3,
                                             securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
                                             securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
                                             supportEmail = "soporte@noctuasecurity.org",
@@ -385,6 +419,49 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(intent: Intent?) {
+        when (intent?.action) {
+            PlumaQuickNoteTileService.ACTION_QUICK_NOTE,
+            PlumaQuickNoteTileService.ACTION_QUICK_VOICE_NOTE -> {
+                pendingQuickNote = true
+            }
+        }
+    }
+
+    private fun publishAppShortcuts() {
+        val newNoteIntent = Intent(this, MainActivity::class.java).apply {
+            action = PlumaQuickNoteTileService.ACTION_QUICK_NOTE
+        }
+        val voiceNoteIntent = Intent(this, MainActivity::class.java).apply {
+            action = PlumaQuickNoteTileService.ACTION_QUICK_VOICE_NOTE
+        }
+        NoctuaShortcutHelper.publishDynamicShortcuts(
+            context = this,
+            shortcuts = listOf(
+                NoctuaShortcutSpec(
+                    id = "new_note",
+                    shortLabel = getString(R.string.shortcut_new_note_short),
+                    longLabel = getString(R.string.shortcut_new_note_long),
+                    iconRes = R.drawable.ic_launcher_foreground,
+                    intent = newNoteIntent
+                ),
+                NoctuaShortcutSpec(
+                    id = "new_voice_note",
+                    shortLabel = getString(R.string.shortcut_new_voice_short),
+                    longLabel = getString(R.string.shortcut_new_voice_long),
+                    iconRes = R.drawable.ic_launcher_foreground,
+                    intent = voiceNoteIntent
+                )
+            )
+        )
     }
 
     override fun onStart() {

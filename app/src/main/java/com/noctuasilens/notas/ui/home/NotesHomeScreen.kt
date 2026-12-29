@@ -171,7 +171,7 @@ fun NotesHomeScreen(
                         }
                     },
                     actions = {
-                        if (uiState.settings.biometricLockEnabled) {
+                        if (uiState.settings.biometricLockEnabled || uiState.settings.duressPinConfigured) {
                             IconButton(onClick = onLockNow) {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,

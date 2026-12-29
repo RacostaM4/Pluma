@@ -12,19 +12,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.noctuasilens.core.design.NoctuaBadge
@@ -35,9 +46,13 @@ import com.noctuasilens.notas.R
 @Composable
 fun VaultLockScreen(
     onRequestUnlock: () -> Unit,
+    biometricEnabled: Boolean = true,
+    pinEnabled: Boolean = false,
+    onSubmitPin: (CharArray) -> Unit = {},
     statusMessage: String? = null
 ) {
     val colors = NoctuaThemeTokens.colors
+    var pinInput by remember { mutableStateOf("") }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -121,14 +136,65 @@ fun VaultLockScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(28.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-                NoctuaPrimaryButton(
-                    text = "Desbloquear con biometría / PIN",
-                    onClick = onRequestUnlock,
-                    hapticOnClick = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (pinEnabled) {
+                    OutlinedTextField(
+                        value = pinInput,
+                        onValueChange = { raw ->
+                            val filtered = raw.filter { it.isDigit() }.take(12)
+                            pinInput = filtered
+                        },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.pin_unlock_title)) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Password,
+                                contentDescription = null,
+                                tint = colors.primary
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary,
+                            focusedLabelColor = colors.primary,
+                            unfocusedLabelColor = colors.textSecondary,
+                            cursorColor = colors.primary
+                        )
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    NoctuaPrimaryButton(
+                        text = stringResource(R.string.pin_unlock_title),
+                        enabled = pinInput.length >= 4,
+                        onClick = {
+                            val chars = pinInput.toCharArray()
+                            pinInput = ""
+                            onSubmitPin(chars)
+                        },
+                        hapticOnClick = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (biometricEnabled) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
+                }
+
+                if (biometricEnabled) {
+                    NoctuaPrimaryButton(
+                        text = "Desbloquear con biometría / PIN",
+                        onClick = onRequestUnlock,
+                        hapticOnClick = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

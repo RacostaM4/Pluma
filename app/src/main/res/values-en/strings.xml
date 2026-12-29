@@ -1,3 +1,35 @@
 <resources>
     <string name="app_name">Pluma</string>
+    <string name="tile_quick_note">Quick note</string>
+    <string name="shortcut_new_note_short">New note</string>
+    <string name="shortcut_new_note_long">Create encrypted note</string>
+    <string name="shortcut_new_voice_short">Voice note</string>
+    <string name="shortcut_new_voice_long">Offline voice dictation</string>
+    <string name="editor_sketch_action">Sketch</string>
+    <string name="editor_history_action">History</string>
+    <string name="editor_expiry_action">Self-destruct</string>
+    <string name="editor_dictate_action">Dictate</string>
+    <string name="dictation_unavailable">No offline speech engine is installed on this device</string>
+    <string name="expiry_off">Off</string>
+    <string name="expiry_1h">1 hour</string>
+    <string name="expiry_24h">24 hours</string>
+    <string name="expiry_7d">7 days</string>
+    <string name="revisions_title">Revision history</string>
+    <string name="revisions_empty">No saved revisions for this note yet.</string>
+    <string name="revisions_restore">Restore</string>
+    <string name="sketch_title">Encrypted sketch / signature</string>
+    <string name="sketch_undo">Undo</string>
+    <string name="sketch_clear">Clear</string>
+    <string name="sketch_save">Save</string>
+    <string name="sketch_cancel">Cancel</string>
+    <string name="pin_section_title">Access &amp; duress PIN</string>
+    <string name="pin_configure">Set up PIN / duress PIN</string>
+    <string name="pin_update">Update PIN / duress PIN</string>
+    <string name="pin_remove">Remove access PIN</string>
+    <string name="pin_unlock_title">Unlock with PIN</string>
+    <string name="pin_invalid">Incorrect PIN</string>
+    <string name="pin_primary_label">Primary PIN (min. 4 digits)</string>
+    <string name="pin_duress_label">Optional duress PIN (opens empty vault)</string>
+    <string name="pin_saved">PIN saved securely</string>
+    <string name="pin_removed">PIN removed</string>
 </resources>

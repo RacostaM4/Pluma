@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
@@ -70,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -77,20 +79,25 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import com.noctuasilens.core.crypto.AndroidKeyStoreProvider
+import com.noctuasilens.core.crypto.HardwareSecurityTier
 import com.noctuasilens.core.design.NoctuaBadge
 import com.noctuasilens.core.design.NoctuaThemeMode
 import com.noctuasilens.core.design.NoctuaThemeTokens
 import com.noctuasilens.core.design.designsystem.NoctuaGroupedSurface
+import com.noctuasilens.core.design.designsystem.NoctuaHardwareSecurityBadge
 import com.noctuasilens.core.design.designsystem.NoctuaListRow
 import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.core.design.designsystem.NoctuaPersonalitySelector
 import com.noctuasilens.core.design.designsystem.NoctuaSectionHeader
+import com.noctuasilens.core.design.designsystem.NoctuaSecurityBadgeLevel
 import com.noctuasilens.core.design.designsystem.NoctuaSegmentedFilter
 import com.noctuasilens.core.design.designsystem.NoctuaSurfaceDivider
 import com.noctuasilens.core.design.designsystem.noctuaPressScale
 import com.noctuasilens.core.design.designsystem.rememberNoctuaHaptics
 import com.noctuasilens.core.security.BiometricCapability
 import com.noctuasilens.core.security.BiometricLockHelper
+import com.noctuasilens.notas.R
 import com.noctuasilens.notas.data.discreet.DiscreetIconManager
 import com.noctuasilens.notas.data.discreet.DiscreetIconMode
 import com.noctuasilens.notas.data.security.AntiPeepingMonitor
@@ -125,6 +132,8 @@ fun NotesSettingsScreen(
     onAutoLockChanged: (Long) -> Unit,
     onFlagSecureChanged: (Boolean) -> Unit,
     onAntiPeepingChanged: (Boolean) -> Unit = {},
+    onConfigureDuressPin: (CharArray, CharArray?) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onClearDuressPin: () -> Unit = {},
     onExportBackup: (CharArray) -> Result<ByteArray>,
     onImportBackup: (ByteArray, CharArray) -> Result<Int>,
     onReplayOnboarding: () -> Unit,
@@ -140,6 +149,16 @@ fun NotesSettingsScreen(
 
     val biometricCapability = remember(context) { BiometricLockHelper.checkCapability(context) }
     val biometricReady = biometricCapability == BiometricCapability.AVAILABLE
+    val hardwareTier = remember(context) {
+        when (AndroidKeyStoreProvider.detectDeviceHardwareTier(context)) {
+            HardwareSecurityTier.STRONGBOX -> NoctuaSecurityBadgeLevel.STRONGBOX
+            HardwareSecurityTier.TEE_HARDWARE -> NoctuaSecurityBadgeLevel.TEE_HARDWARE
+            HardwareSecurityTier.SOFTWARE -> NoctuaSecurityBadgeLevel.SOFTWARE
+            HardwareSecurityTier.UNKNOWN -> NoctuaSecurityBadgeLevel.UNKNOWN
+        }
+    }
+    val isEnglish = remember { Locale.getDefault().language.equals("en", ignoreCase = true) }
+    var showDuressPinDialog by remember { mutableStateOf(false) }
     val antiPeepingSupported = remember(context) { AntiPeepingMonitor.isSupported(context) }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -335,6 +354,11 @@ fun NotesSettingsScreen(
 
             NoctuaSectionHeader(title = "Seguridad de la bóveda")
 
+            NoctuaHardwareSecurityBadge(
+                level = hardwareTier,
+                isEnglish = isEnglish
+            )
+
             NoctuaGroupedSurface(modifier = Modifier.fillMaxWidth()) {
                 NoctuaListRow(
                     title = "Bloqueo biométrico / PIN",
@@ -503,6 +527,43 @@ fun NotesSettingsScreen(
                         modifier = Modifier.padding(start = 50.dp, end = 16.dp, bottom = 12.dp)
                     )
                 }
+
+                NoctuaSurfaceDivider(startIndent = 16.dp)
+
+                NoctuaListRow(
+                    title = stringResource(
+                        if (settings.duressPinConfigured) R.string.pin_update else R.string.pin_configure
+                    ),
+                    subtitle = stringResource(R.string.pin_duress_label),
+                    icon = Icons.Rounded.Password,
+                    iconTint = colors.primary,
+                    trailingControl = if (settings.duressPinConfigured) {
+                        {
+                            NoctuaBadge(text = "ON")
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = { showDuressPinDialog = true }
+                )
+
+                if (settings.duressPinConfigured) {
+                    TextButton(
+                        onClick = {
+                            onClearDuressPin()
+                            scope.launch {
+                                snackbarHostState.showSnackbar(context.getString(R.string.pin_removed))
+                            }
+                        },
+                        modifier = Modifier.padding(start = 42.dp, bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pin_remove),
+                            color = colors.danger,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
             }
 
             NoctuaSectionHeader(title = "Modo Discreto (Ocultar ícono)")
@@ -628,6 +689,30 @@ fun NotesSettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showDuressPinDialog) {
+        DuressPinConfigDialog(
+            flagSecureEnabled = settings.flagSecureEnabled,
+            onDismiss = { showDuressPinDialog = false },
+            onSave = { primaryPin, duressPin ->
+                val result = onConfigureDuressPin(primaryPin, duressPin)
+                if (result.isSuccess) {
+                    showDuressPinDialog = false
+                    haptics.securityConfirm()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.pin_saved))
+                    }
+                } else {
+                    haptics.caution()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            result.exceptionOrNull()?.message ?: context.getString(R.string.pin_invalid)
+                        )
+                    }
+                }
+            }
+        )
     }
 
     if (showExportPassphraseDialog) {
@@ -846,6 +931,111 @@ private fun BackupPassphraseDialog(
                 }
             ) {
                 Text("Cancelar", color = colors.textSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DuressPinConfigDialog(
+    flagSecureEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (CharArray, CharArray?) -> Unit
+) {
+    val colors = NoctuaThemeTokens.colors
+    var primaryPin by remember { mutableStateOf("") }
+    var duressPin by remember { mutableStateOf("") }
+
+    val primaryValid = primaryPin.length >= 4
+    val duressValid = duressPin.isEmpty() || (duressPin.length >= 4 && duressPin != primaryPin)
+    val canSave = primaryValid && duressValid
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceElevated,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textSecondary,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Password,
+                    contentDescription = null,
+                    tint = colors.primary
+                )
+                Text(
+                    text = stringResource(R.string.pin_section_title),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+            SideEffect {
+                if (flagSecureEnabled) {
+                    dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = primaryPin,
+                    onValueChange = { primaryPin = it.filter { c -> c.isDigit() }.take(12) },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.pin_primary_label)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary
+                    )
+                )
+                OutlinedTextField(
+                    value = duressPin,
+                    onValueChange = { duressPin = it.filter { c -> c.isDigit() }.take(12) },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.pin_duress_label)) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    isError = duressPin.isNotEmpty() && !duressValid,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedTextColor = colors.textPrimary,
+                        unfocusedTextColor = colors.textPrimary,
+                        errorBorderColor = colors.danger
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSave,
+                onClick = {
+                    val p = primaryPin.toCharArray()
+                    val d = duressPin.takeIf { it.isNotEmpty() }?.toCharArray()
+                    primaryPin = ""
+                    duressPin = ""
+                    onSave(p, d)
+                }
+            ) {
+                Text(
+                    text = stringResource(R.string.sketch_save),
+                    color = if (canSave) colors.primary else colors.textMuted,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.sketch_cancel), color = colors.textSecondary)
             }
         }
     )
