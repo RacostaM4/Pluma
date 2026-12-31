@@ -139,6 +139,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.noctuasilens.core.design.NoctuaCard
 import com.noctuasilens.core.design.NoctuaPrimaryButton
 import com.noctuasilens.core.design.NoctuaThemeTokens
+import com.noctuasilens.core.security.DialogSecureScreenEffect
 import com.noctuasilens.notas.R
 import com.noctuasilens.notas.data.media.EncryptedMediaStore
 import com.noctuasilens.notas.domain.model.ChecklistItem
@@ -194,6 +195,7 @@ fun NoteEditorScreen(
 
     var isPreviewMode by remember(note.id) { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showDictationConsentDialog by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showSketchDialog by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
@@ -520,7 +522,7 @@ fun NoteEditorScreen(
                     )
                 },
                 onOpenSketch = { showSketchDialog = true },
-                onDictateOffline = { launchOfflineDictation() },
+                onDictateOffline = { showDictationConsentDialog = true },
                 onToggleVoice = {
                     if (isRecordingVoice) {
                         onStopVoiceRecording()
@@ -758,6 +760,42 @@ fun NoteEditorScreen(
         }
     }
 
+    if (showDictationConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showDictationConsentDialog = false },
+            containerColor = colors.surfaceElevated,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = { Text(stringResource(R.string.dictation_consent_title)) },
+            text = {
+                DialogSecureScreenEffect(enabled = flagSecureEnabled)
+                Text(stringResource(R.string.dictation_consent_body))
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDictationConsentDialog = false
+                        launchOfflineDictation()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.dictation_consent_confirm),
+                        color = colors.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDictationConsentDialog = false }) {
+                    Text(
+                        text = stringResource(R.string.dictation_consent_cancel),
+                        color = colors.textSecondary
+                    )
+                }
+            }
+        )
+    }
+
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
@@ -766,6 +804,7 @@ fun NoteEditorScreen(
             textContentColor = colors.textSecondary,
             title = { Text("Eliminar nota") },
             text = {
+                DialogSecureScreenEffect(enabled = flagSecureEnabled)
                 Text("Se borrará permanentemente la nota y todos sus archivos multimedia cifrados de esta bóveda.")
             },
             confirmButton = {
@@ -807,7 +846,8 @@ fun NoteEditorScreen(
                 onUpdateNote { it.copy(sketchData = encodedSketch) }
                 showSketchDialog = false
             },
-            onDismiss = { showSketchDialog = false }
+            onDismiss = { showSketchDialog = false },
+            flagSecureEnabled = flagSecureEnabled
         )
     }
 
@@ -818,7 +858,8 @@ fun NoteEditorScreen(
                 onRestoreRevision(revision)
                 showHistorySheet = false
             },
-            onDismiss = { showHistorySheet = false }
+            onDismiss = { showHistorySheet = false },
+            flagSecureEnabled = flagSecureEnabled
         )
     }
 
@@ -1701,7 +1742,8 @@ private fun CategoryOptionRow(
 private fun RevisionHistorySheet(
     revisions: List<NoteRevision>,
     onRestore: (NoteRevision) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    flagSecureEnabled: Boolean = true
 ) {
     val colors = NoctuaThemeTokens.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1712,6 +1754,7 @@ private fun RevisionHistorySheet(
         sheetState = sheetState,
         containerColor = colors.surfaceElevated
     ) {
+        DialogSecureScreenEffect(enabled = flagSecureEnabled)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

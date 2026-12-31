@@ -1,15 +1,19 @@
 package com.noctuasilens.notas.data.vault
 
 import com.noctuasilens.core.crypto.AesGcmCipher
+import com.noctuasilens.core.crypto.Argon2idKeyDerivation
+import com.noctuasilens.core.crypto.PassphraseKeyDerivation
 import com.noctuasilens.notas.domain.model.ChecklistItem
 import com.noctuasilens.notas.domain.model.ImageAttachment
 import com.noctuasilens.notas.domain.model.NoteAccentColor
 import com.noctuasilens.notas.domain.model.NoteCategory
 import com.noctuasilens.notas.domain.model.NoteDocument
 import com.noctuasilens.notas.domain.model.NoteFontStyle
+import com.noctuasilens.notas.domain.model.NoteRevision
 import com.noctuasilens.notas.domain.model.NoteTextSize
 import com.noctuasilens.notas.domain.model.VaultSnapshot
 import com.noctuasilens.notas.domain.model.VoiceAttachment
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -97,6 +101,7 @@ class EncryptedVaultRepositoryTest {
 
         val correctPassphrase = "noctua-strong-passphrase".toCharArray()
         val backupBytes = repo.exportEncryptedBackup(expected, correctPassphrase)
+        assertEquals(Argon2idKeyDerivation.BACKUP_VERSION_2, backupBytes[0])
         val restored = repo.importEncryptedBackup(backupBytes, correctPassphrase)
         assertEquals(expected, restored)
 
@@ -108,6 +113,64 @@ class EncryptedVaultRepositoryTest {
             threwBadTag = true
         }
         assertTrue("Expected AEADBadTagException for wrong passphrase", threwBadTag)
+    }
+
+    @Test
+    fun `legacy v1 PBKDF2 backup decrypts cleanly via importEncryptedBackup`() {
+        val key = AesGcmCipher.generateKey()
+        val repo = EncryptedVaultRepository(tempFolder.newFolder("vault")) { key }
+        val expected = sampleSnapshot()
+        val passphrase = "legacy-passphrase-2026".toCharArray()
+        val backupAad = "noctua.notas.backup.v1".toByteArray(Charsets.UTF_8)
+
+        val jsonBytes = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+            .encodeToString(VaultSnapshot.serializer(), expected)
+            .toByteArray(Charsets.UTF_8)
+        val v1Bytes = PassphraseKeyDerivation.encryptWithPassphrase(jsonBytes, passphrase, backupAad)
+        assertEquals(0x01.toByte(), v1Bytes[0])
+
+        val restored = repo.importEncryptedBackup(v1Bytes, passphrase)
+        assertEquals(expected, restored)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `importEncryptedBackup rejects snapshots exceeding MAX_NOTES`() {
+        val key = AesGcmCipher.generateKey()
+        val repo = EncryptedVaultRepository(tempFolder.newFolder("vault")) { key }
+        val passphrase = "bounds-passphrase-2026".toCharArray()
+        val notes = List(EncryptedVaultRepository.MAX_NOTES + 1) { idx ->
+            NoteDocument(id = "n-$idx", title = "T$idx")
+        }
+        val backupBytes = repo.exportEncryptedBackup(VaultSnapshot(notes = notes), passphrase)
+        repo.importEncryptedBackup(backupBytes, passphrase)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `importEncryptedBackup rejects snapshots exceeding MAX_CATEGORIES`() {
+        val key = AesGcmCipher.generateKey()
+        val repo = EncryptedVaultRepository(tempFolder.newFolder("vault")) { key }
+        val passphrase = "bounds-passphrase-2026".toCharArray()
+        val categories = List(EncryptedVaultRepository.MAX_CATEGORIES + 1) { idx ->
+            NoteCategory(id = "c-$idx", name = "C$idx")
+        }
+        val backupBytes = repo.exportEncryptedBackup(VaultSnapshot(categories = categories), passphrase)
+        repo.importEncryptedBackup(backupBytes, passphrase)
+    }
+
+    @Test
+    fun `importEncryptedBackup caps revisions per note to MAX_REVISIONS`() {
+        val key = AesGcmCipher.generateKey()
+        val repo = EncryptedVaultRepository(tempFolder.newFolder("vault")) { key }
+        val passphrase = "bounds-passphrase-2026".toCharArray()
+        val manyRevisions = List(12) { idx ->
+            NoteRevision(timestampMillis = 1_700_000_000_000L + idx, title = "R$idx", body = "B$idx")
+        }
+        val note = NoteDocument(id = "n-rev", title = "Main", revisions = manyRevisions)
+        val backupBytes = repo.exportEncryptedBackup(VaultSnapshot(notes = listOf(note)), passphrase)
+
+        val imported = repo.importEncryptedBackup(backupBytes, passphrase)
+        assertEquals(1, imported.notes.size)
+        assertEquals(EncryptedVaultRepository.MAX_REVISIONS, imported.notes.first().revisions.size)
     }
 
     private fun sampleSnapshot(): VaultSnapshot {

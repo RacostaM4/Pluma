@@ -10,6 +10,10 @@
     <string name="editor_expiry_action">Autodestrucción</string>
     <string name="editor_dictate_action">Dictar</string>
     <string name="dictation_unavailable">No hay motor de voz offline instalado en el dispositivo</string>
+    <string name="dictation_consent_title">Dictado por voz del sistema</string>
+    <string name="dictation_consent_body">El dictado usa el reconocedor de voz externo de Android (una app del sistema). Aunque Pluma solicita modo offline (EXTRA_PREFER_OFFLINE), el sistema solo lo trata como preferencia y no garantiza procesamiento exclusivamente offline ni que el audio permanezca en el dispositivo. Para máxima privacidad, usa «Voz» (grabación local cifrada).</string>
+    <string name="dictation_consent_confirm">Entendido, dictar</string>
+    <string name="dictation_consent_cancel">Cancelar</string>
     <string name="expiry_off">Desactivado</string>
     <string name="expiry_1h">1 hora</string>
     <string name="expiry_24h">24 horas</string>
@@ -28,6 +32,7 @@
     <string name="pin_remove">Eliminar PIN de acceso</string>
     <string name="pin_unlock_title">Desbloquear con PIN</string>
     <string name="pin_invalid">PIN incorrecto</string>
+    <string name="pin_locked_cooldown">Demasiados intentos. Espera %1$d s.</string>
     <string name="pin_primary_label">PIN principal (mín. 4 dígitos)</string>
     <string name="pin_duress_label">PIN de pánico opcional (abre bóveda vacía)</string>
     <string name="pin_saved">PIN guardado de forma segura</string>

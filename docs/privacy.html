@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none';" />
+  <meta name="referrer" content="no-referrer" />
   <title>Aviso de Privacidad (LFPDPPP) · Pluma — Noctua Security</title>
   <meta name="description" content="Aviso de Privacidad Integral de Pluma conforme a la LFPDPPP de México: notas cifradas 100% offline con AES-256-GCM y cero telemetría." />
   <link rel="stylesheet" href="styles.css" />
@@ -49,7 +51,7 @@
           </article>
           <article class="card">
             <h3>5. Almacenamiento local y Derechos ARCO</h3>
-            <p>Los datos residen en el almacenamiento interno privado con <code>android:allowBackup="false"</code>. Puedes exportar un respaldo cifrado (<code>.noctuanotes</code>) bajo tu propia contraseña o eliminar todo rastro borrando los datos de la app o desinstalándola.</p>
+            <p>Los datos residen en el almacenamiento interno privado con <code>android:allowBackup="false"</code>. Puedes exportar un respaldo cifrado (<code>.noctuanotes</code>) protegido con <strong>Argon2id (formato v2)</strong> y <strong>AES-256-GCM</strong> bajo tu propia contraseña (con compatibilidad de lectura para respaldos legacy v1 con PBKDF2-HMAC-SHA256) o eliminar todo rastro borrando los datos de la app o desinstalándola.</p>
           </article>
           <article class="card">
             <h3>6. Canales oficiales de contacto</h3>

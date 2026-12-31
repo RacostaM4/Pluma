@@ -10,6 +10,10 @@
     <string name="editor_expiry_action">Self-destruct</string>
     <string name="editor_dictate_action">Dictate</string>
     <string name="dictation_unavailable">No offline speech engine is installed on this device</string>
+    <string name="dictation_consent_title">System voice dictation</string>
+    <string name="dictation_consent_body">Dictation delegates audio to Android’s external speech recognizer (a system app). Although Pluma requests offline mode (EXTRA_PREFER_OFFLINE), it is best-effort only and does not strictly guarantee offline processing or that audio stays on your device. For maximum privacy, use “Voice” (locally encrypted recording).</string>
+    <string name="dictation_consent_confirm">I understand, dictate</string>
+    <string name="dictation_consent_cancel">Cancel</string>
     <string name="expiry_off">Off</string>
     <string name="expiry_1h">1 hour</string>
     <string name="expiry_24h">24 hours</string>
@@ -28,6 +32,7 @@
     <string name="pin_remove">Remove access PIN</string>
     <string name="pin_unlock_title">Unlock with PIN</string>
     <string name="pin_invalid">Incorrect PIN</string>
+    <string name="pin_locked_cooldown">Too many attempts. Wait %1$d s.</string>
     <string name="pin_primary_label">Primary PIN (min. 4 digits)</string>
     <string name="pin_duress_label">Optional duress PIN (opens empty vault)</string>
     <string name="pin_saved">PIN saved securely</string>

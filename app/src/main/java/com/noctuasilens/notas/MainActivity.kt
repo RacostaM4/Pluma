@@ -191,14 +191,22 @@ class MainActivity : FragmentActivity() {
                                 biometricEnabled = uiState.settings.biometricLockEnabled,
                                 pinEnabled = uiState.settings.duressPinConfigured,
                                 onSubmitPin = { candidate ->
-                                    when (viewModel.verifyPinUnlock(candidate)) {
-                                        DuressPinOutcome.PRIMARY_UNLOCK,
-                                        DuressPinOutcome.DURESS_UNLOCK -> {
-                                            NoctuaHaptics.securityConfirm(this@MainActivity)
-                                        }
-                                        DuressPinOutcome.INVALID -> {
-                                            NoctuaHaptics.caution(this@MainActivity)
-                                            lockStatusMessage = getString(R.string.pin_invalid)
+                                    viewModel.verifyPinUnlock(candidate) { outcome, remainingCooldownMs ->
+                                        when (outcome) {
+                                            DuressPinOutcome.PRIMARY_UNLOCK,
+                                            DuressPinOutcome.DURESS_UNLOCK -> {
+                                                NoctuaHaptics.securityConfirm(this@MainActivity)
+                                                lockStatusMessage = null
+                                            }
+                                            DuressPinOutcome.INVALID -> {
+                                                NoctuaHaptics.caution(this@MainActivity)
+                                                lockStatusMessage = if (remainingCooldownMs > 0L) {
+                                                    val seconds = ((remainingCooldownMs + 999L) / 1000L).coerceAtLeast(1L)
+                                                    getString(R.string.pin_locked_cooldown, seconds)
+                                                } else {
+                                                    getString(R.string.pin_invalid)
+                                                }
+                                            }
                                         }
                                     }
                                 },
@@ -312,8 +320,8 @@ class MainActivity : FragmentActivity() {
                                         NoctuaAboutConfig(
                                             brand = NoctuaAppBrand.PLUMA,
                                             appName = "Pluma",
-                                            versionName = "0.2.0-alpha",
-                                            versionCode = 3,
+                                            versionName = "0.2.1-alpha",
+                                            versionCode = 4,
                                             securityBadgeEs = "Nivel 1 · 100% Offline · AES-256-GCM · 0 red",
                                             securityBadgeEn = "Level 1 · 100% Offline · AES-256-GCM · 0 network",
                                             supportEmail = "soporte@noctuasecurity.org",
@@ -330,7 +338,7 @@ class MainActivity : FragmentActivity() {
                                                 ),
                                                 NoctuaFaqItem(
                                                     "¿Qué pasa si olvido la contraseña de un respaldo .noctuanotes?",
-                                                    "Los respaldos usan PBKDF2-HMAC-SHA256 (310,000 iteraciones) y AES-256-GCM sin llaves maestras. Si pierdes tu contraseña, no es posible recuperar el archivo."
+                                                    "Los nuevos respaldos usan Argon2id (v2) y AES-256-GCM sin llaves maestras (con compatibilidad de lectura para v1 PBKDF2-HMAC-SHA256). Si pierdes tu contraseña, no es posible recuperar el archivo."
                                                 ),
                                                 NoctuaFaqItem(
                                                     "¿Por qué no existe sincronización automática?",
@@ -348,7 +356,7 @@ class MainActivity : FragmentActivity() {
                                                 ),
                                                 NoctuaFaqItem(
                                                     "What if I forget a .noctuanotes backup password?",
-                                                    "Backups use PBKDF2-HMAC-SHA256 (310,000 iterations) and AES-256-GCM with no backdoor. If you lose the password, the file cannot be recovered."
+                                                    "New backups use Argon2id (v2) and AES-256-GCM with no backdoor (keeping read compatibility for legacy v1 PBKDF2-HMAC-SHA256). If you lose the password, the file cannot be recovered."
                                                 ),
                                                 NoctuaFaqItem(
                                                     "Why is there no automatic cloud sync?",

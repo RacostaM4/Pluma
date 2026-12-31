@@ -41,6 +41,8 @@ class VoiceNoteRecorder {
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioSamplingRate(AUDIO_SAMPLING_RATE_HZ)
                 setAudioEncodingBitRate(AUDIO_ENCODING_BIT_RATE)
+                setMaxDuration(MAX_VOICE_DURATION_MS.toInt())
+                setMaxFileSize(MAX_VOICE_FILE_BYTES)
                 setOutputFile(outputFile.absolutePath)
                 prepare()
                 start()
@@ -133,6 +135,8 @@ class VoiceNoteRecorder {
     }
 
     companion object {
+        const val MAX_VOICE_FILE_BYTES = 12L * 1024L * 1024L
+        const val MAX_VOICE_DURATION_MS = 15L * 60L * 1000L
         private const val VOICE_TMP_DIR = "voice_tmp"
         private const val AUDIO_SAMPLING_RATE_HZ = 44_100
         private const val AUDIO_ENCODING_BIT_RATE = 96_000

@@ -17,3 +17,14 @@ keystore.properties
 play-service-account.json
 *.aab
 *.apk
+
+# Noctua Security — secretos, binarios y artefactos internos
+*.p12
+*.pfx
+.env
+.env.*
+GEMINI.md
+AGENTS.md
+.agent*/
+_agent*/
+CHANGELOG_PROXIMA_*.md

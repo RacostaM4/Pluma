@@ -54,6 +54,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.noctuasilens.core.design.NoctuaPrimaryButton
 import com.noctuasilens.core.design.NoctuaThemeTokens
+import com.noctuasilens.core.security.DialogSecureScreenEffect
 import com.noctuasilens.notas.R
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -80,6 +81,9 @@ data class SketchPayload(
 )
 
 object SketchCodec {
+    const val MAX_STROKES = 500
+    const val MAX_TOTAL_POINTS = 20_000
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
@@ -95,7 +99,14 @@ object SketchCodec {
     fun decode(raw: String?): List<SketchStroke> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
-            json.decodeFromString(SketchPayload.serializer(), raw).strokes
+            val strokes = json.decodeFromString(SketchPayload.serializer(), raw).strokes
+            if (strokes.size > MAX_STROKES) return emptyList()
+            var totalPoints = 0L
+            for (stroke in strokes) {
+                totalPoints += stroke.points.size.toLong()
+                if (totalPoints > MAX_TOTAL_POINTS) return emptyList()
+            }
+            strokes
         }.getOrDefault(emptyList())
     }
 }
@@ -115,7 +126,8 @@ private val SKETCH_WIDTH_OPTIONS = listOf(3f, 6f, 10f)
 fun SketchCanvasDialog(
     initialSketchData: String?,
     onSave: (String?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    flagSecureEnabled: Boolean = true
 ) {
     val colors = NoctuaThemeTokens.colors
     val strokes = remember(initialSketchData) {
@@ -132,6 +144,7 @@ fun SketchCanvasDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        DialogSecureScreenEffect(enabled = flagSecureEnabled)
         Surface(
             modifier = Modifier
                 .fillMaxSize()

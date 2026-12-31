@@ -14,6 +14,7 @@ import com.noctuasilens.core.security.InactivityLockManager
 import com.noctuasilens.notas.data.media.EncryptedMediaStore
 import com.noctuasilens.notas.data.media.VoiceNoteRecorder
 import com.noctuasilens.notas.data.preferences.NotesSettingsStore
+import com.noctuasilens.notas.data.preferences.PinBackoffState
 import com.noctuasilens.notas.data.storage.EncryptedFileIO
 import com.noctuasilens.notas.data.vault.EncryptedVaultRepository
 import com.noctuasilens.notas.domain.model.NoteAccentColor
@@ -34,6 +35,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -105,6 +107,9 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private val voiceRecorder = VoiceNoteRecorder()
 
     private val saveMutex = Mutex()
+    private val pinVerifyMutex = Mutex()
+    @Volatile
+    private var vaultLoadedSuccessfully: Boolean = false
     private var recordingTimerJob: Job? = null
 
     private val initialSettings = settingsStore.load()
@@ -139,20 +144,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun loadRealVaultSnapshot() {
         runCatching { vaultRepository.loadSnapshot() }
             .onSuccess { snapshot ->
+                vaultLoadedSuccessfully = true
                 val nowMs = System.currentTimeMillis()
-                val expired = NoteRetentionPolicy.findExpired(snapshot.notes, nowMs)
-                val surviving = NoteRetentionPolicy.purgeExpired(snapshot.notes, nowMs)
-
-                if (expired.isNotEmpty()) {
-                    expired.forEach { note ->
-                        runCatching { mediaStore.deleteAllForNote(note) }
-                    }
-                    runCatching {
-                        vaultRepository.saveSnapshot(
-                            snapshot.copy(notes = surviving)
-                        )
-                    }
-                }
+                val expiredFromDisk = NoteRetentionPolicy.findExpired(snapshot.notes, nowMs)
+                val survivingFromDisk = NoteRetentionPolicy.purgeExpired(snapshot.notes, nowMs)
 
                 _uiState.update { state ->
                     if (state.isDecoySession) {
@@ -160,9 +155,18 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         state.copy(
                             categories = snapshot.categories,
-                            notes = surviving
+                            notes = survivingFromDisk
                         )
                     }
+                }
+
+                purgeExpiredNotesLocked(nowMs)
+
+                if (expiredFromDisk.isNotEmpty() && !_uiState.value.isDecoySession) {
+                    expiredFromDisk.forEach { note ->
+                        runCatching { mediaStore.deleteAllForNote(note) }
+                    }
+                    persistVaultNow()
                 }
             }
             .onFailure {
@@ -170,6 +174,47 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(statusMessage = "No se pudo abrir la bóveda cifrada")
                 }
             }
+    }
+
+    private suspend fun purgeExpiredNotesLocked(nowMs: Long = System.currentTimeMillis()) {
+        var expired: List<NoteDocument> = emptyList()
+        _uiState.update { state ->
+            if (state.isDecoySession) {
+                return@update state
+            }
+            val foundExpired = NoteRetentionPolicy.findExpired(state.notes, nowMs)
+            val editingExpired = state.editingNote?.let { editing ->
+                val exp = editing.expiresAtMillis
+                exp != null && exp <= nowMs
+            } == true
+            if (foundExpired.isEmpty() && !editingExpired) {
+                return@update state
+            }
+            expired = foundExpired
+            val expiredIds = foundExpired.mapTo(HashSet()) { it.id }
+            val surviving = NoteRetentionPolicy.purgeExpired(state.notes, nowMs)
+            val clearedEditing = state.editingNote?.takeUnless { it.id in expiredIds || editingExpired }
+            val nextScreen = if (
+                state.editingNote != null &&
+                clearedEditing == null &&
+                state.activeScreen == ActiveScreen.EDITOR
+            ) {
+                ActiveScreen.HOME
+            } else {
+                state.activeScreen
+            }
+            state.copy(
+                notes = surviving,
+                editingNote = clearedEditing,
+                activeScreen = nextScreen
+            )
+        }
+        if (expired.isNotEmpty()) {
+            expired.forEach { note ->
+                runCatching { mediaStore.deleteAllForNote(note) }
+            }
+            persistVaultNow()
+        }
     }
 
     fun onAppBackground() {
@@ -182,18 +227,33 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         }
         lockManager.onBackground()
         if (lockManager.isLocked) {
-            _uiState.update { it.copy(isLocked = true) }
+            _uiState.update {
+                it.copy(
+                    isLocked = true,
+                    editingNote = null,
+                    activeScreen = ActiveScreen.HOME
+                )
+            }
         }
     }
 
     fun onAppForeground() {
+        viewModelScope.launch(Dispatchers.IO) {
+            purgeExpiredNotesLocked()
+        }
         val currentSettings = _uiState.value.settings
         if (!isLockRequired(currentSettings) || isAutoLockDisabled(currentSettings.autoLockTimeoutMs)) {
             return
         }
         val locked = lockManager.onForeground()
         if (locked) {
-            _uiState.update { it.copy(isLocked = true) }
+            _uiState.update {
+                it.copy(
+                    isLocked = true,
+                    editingNote = null,
+                    activeScreen = ActiveScreen.HOME
+                )
+            }
         }
     }
 
@@ -228,49 +288,85 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
         val wasDecoy = _uiState.value.isDecoySession
         lockManager.unlock()
         _uiState.update { it.copy(isLocked = false, isDecoySession = false) }
-        if (wasDecoy) {
-            viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (wasDecoy) {
                 loadRealVaultSnapshot()
+            } else {
+                purgeExpiredNotesLocked()
             }
         }
     }
 
-    fun verifyPinUnlock(candidatePin: CharArray): DuressPinOutcome {
-        val record = settingsStore.loadDuressPinRecord() ?: return DuressPinOutcome.INVALID
-        val outcome = try {
-            DuressPinManager.verify(record, candidatePin)
-        } finally {
-            candidatePin.fill('\u0000')
-        }
-        when (outcome) {
-            DuressPinOutcome.PRIMARY_UNLOCK -> {
-                val wasDecoy = _uiState.value.isDecoySession
-                lockManager.unlock()
-                _uiState.update { it.copy(isLocked = false, isDecoySession = false) }
-                if (wasDecoy || _uiState.value.notes.isEmpty()) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        loadRealVaultSnapshot()
+    fun verifyPinUnlock(
+        candidatePin: CharArray,
+        onOutcome: (DuressPinOutcome, Long) -> Unit = { _, _ -> }
+    ) {
+        viewModelScope.launch {
+            var outcome = DuressPinOutcome.INVALID
+            var remainingCooldownMs = 0L
+            try {
+                pinVerifyMutex.withLock {
+                    val nowMs = System.currentTimeMillis()
+                    val backoff = withContext(Dispatchers.IO) { settingsStore.loadPinBackoff() }
+                    val activeCooldown = backoff.remainingCooldownMs(nowMs)
+                    if (activeCooldown > 0L) {
+                        remainingCooldownMs = activeCooldown
+                        return@withLock
+                    }
+                    val record = withContext(Dispatchers.IO) { settingsStore.loadDuressPinRecord() }
+                        ?: return@withLock
+                    outcome = withContext(Dispatchers.Default) {
+                        DuressPinManager.verify(record, candidatePin)
+                    }
+                    when (outcome) {
+                        DuressPinOutcome.PRIMARY_UNLOCK -> {
+                            withContext(Dispatchers.IO) {
+                                settingsStore.savePinBackoff(PinBackoffState.RESET)
+                            }
+                            val wasDecoy = _uiState.value.isDecoySession
+                            lockManager.unlock()
+                            _uiState.update { it.copy(isLocked = false, isDecoySession = false) }
+                            withContext(Dispatchers.IO) {
+                                if (wasDecoy || _uiState.value.notes.isEmpty()) {
+                                    loadRealVaultSnapshot()
+                                } else {
+                                    purgeExpiredNotesLocked()
+                                }
+                            }
+                        }
+                        DuressPinOutcome.DURESS_UNLOCK -> {
+                            withContext(Dispatchers.IO) {
+                                settingsStore.savePinBackoff(PinBackoffState.RESET)
+                            }
+                            lockManager.unlock()
+                            _uiState.update {
+                                it.copy(
+                                    isLocked = false,
+                                    isDecoySession = true,
+                                    categories = emptyList(),
+                                    notes = emptyList(),
+                                    editingNote = null,
+                                    selectedCategoryId = null,
+                                    searchQuery = "",
+                                    activeScreen = ActiveScreen.HOME
+                                )
+                            }
+                        }
+                        DuressPinOutcome.INVALID -> {
+                            val failNow = System.currentTimeMillis()
+                            val nextBackoff = backoff.recordInvalid(failNow)
+                            withContext(Dispatchers.IO) {
+                                settingsStore.savePinBackoff(nextBackoff)
+                            }
+                            remainingCooldownMs = nextBackoff.remainingCooldownMs(failNow)
+                        }
                     }
                 }
+            } finally {
+                candidatePin.fill('\u0000')
             }
-            DuressPinOutcome.DURESS_UNLOCK -> {
-                lockManager.unlock()
-                _uiState.update {
-                    it.copy(
-                        isLocked = false,
-                        isDecoySession = true,
-                        categories = emptyList(),
-                        notes = emptyList(),
-                        editingNote = null,
-                        selectedCategoryId = null,
-                        searchQuery = "",
-                        activeScreen = ActiveScreen.HOME
-                    )
-                }
-            }
-            DuressPinOutcome.INVALID -> Unit
+            onOutcome(outcome, remainingCooldownMs)
         }
-        return outcome
     }
 
     fun configureDuressPin(primaryPin: CharArray, duressPin: CharArray?): Result<Unit> = runCatching {
@@ -281,6 +377,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             duressPin?.fill('\u0000')
         }
         settingsStore.saveDuressPinRecord(record)
+        settingsStore.savePinBackoff(PinBackoffState.RESET)
         val updated = _uiState.value.settings.copy(duressPinConfigured = true)
         _uiState.update { it.copy(settings = updated) }
         lockManager = InactivityLockManager(
@@ -291,6 +388,7 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearDuressPin() {
         settingsStore.saveDuressPinRecord(null)
+        settingsStore.savePinBackoff(PinBackoffState.RESET)
         val updated = _uiState.value.settings.copy(duressPinConfigured = false)
         _uiState.update { state ->
             state.copy(
@@ -314,8 +412,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
     fun updateBiometricLock(enabled: Boolean) {
         val updated = updateSettings { it.copy(biometricLockEnabled = enabled) }
         if (!enabled) {
-            lockManager.unlock()
-            _uiState.update { it.copy(isLocked = false) }
+            if (!updated.duressPinConfigured) {
+                lockManager.unlock()
+                _uiState.update { it.copy(isLocked = false) }
+            }
         } else {
             lockManager = InactivityLockManager(
                 timeoutMs = sanitizeTimeoutMs(updated.autoLockTimeoutMs),
@@ -713,16 +813,29 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
 
     fun importBackupBytes(bytes: ByteArray, passphrase: CharArray): Result<Int> = runCatching {
         val imported = vaultRepository.importEncryptedBackup(bytes, passphrase)
-        val importedCount = imported.notes.size
+        require(imported.notes.size <= EncryptedVaultRepository.MAX_NOTES) {
+            "Backup exceeds maximum note count (${EncryptedVaultRepository.MAX_NOTES})"
+        }
+        require(imported.categories.size <= EncryptedVaultRepository.MAX_CATEGORIES) {
+            "Backup exceeds maximum category count (${EncryptedVaultRepository.MAX_CATEGORIES})"
+        }
+        val nowMs = System.currentTimeMillis()
+        val survivingIncoming = NoteRetentionPolicy.purgeExpired(imported.notes, nowMs)
+        val importedCount = survivingIncoming.size
         _uiState.update { state ->
             val mergedCategories = (state.categories + imported.categories)
                 .distinctBy { it.id }
-            val mergedNotes = LinkedHashMap<String, NoteDocument>(state.notes.size + imported.notes.size)
+            val mergedNotes = LinkedHashMap<String, NoteDocument>(state.notes.size + survivingIncoming.size)
             state.notes.forEach { mergedNotes[it.id] = it }
-            imported.notes.forEach { incoming ->
-                val current = mergedNotes[incoming.id]
-                if (current == null || incoming.updatedAtMs >= current.updatedAtMs) {
-                    mergedNotes[incoming.id] = incoming
+            survivingIncoming.forEach { incoming ->
+                val bounded = if (incoming.revisions.size > EncryptedVaultRepository.MAX_REVISIONS) {
+                    incoming.copy(revisions = incoming.revisions.take(EncryptedVaultRepository.MAX_REVISIONS))
+                } else {
+                    incoming
+                }
+                val current = mergedNotes[bounded.id]
+                if (current == null || bounded.updatedAtMs >= current.updatedAtMs) {
+                    mergedNotes[bounded.id] = bounded
                 }
             }
             state.copy(
@@ -731,7 +844,10 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
                 statusMessage = "Respaldo importado: $importedCount nota(s)"
             )
         }
-        persistVaultAsync()
+        viewModelScope.launch(Dispatchers.IO) {
+            purgeExpiredNotesLocked(nowMs)
+            persistVaultNow()
+        }
         importedCount
     }
 
@@ -793,6 +909,13 @@ class NotesViewModel(application: Application) : AndroidViewModel(application) {
             val state = _uiState.value
             // Never overwrite the real encrypted vault while in a duress decoy session.
             if (state.isDecoySession) return
+            // Fail closed if the existing vault failed to load from disk.
+            if (!vaultLoadedSuccessfully) {
+                _uiState.update {
+                    it.copy(statusMessage = "No se guardó para proteger la bóveda cifrada existente")
+                }
+                return
+            }
             val snapshot = VaultSnapshot(
                 categories = state.categories,
                 notes = state.notes

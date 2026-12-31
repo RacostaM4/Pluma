@@ -103,16 +103,23 @@ class EncryptedMediaStore(
         require(tempAudioFile.exists()) {
             "Temporary audio file does not exist: ${tempAudioFile.absolutePath}"
         }
-        val id = UUID.randomUUID().toString()
-        val plaintextBytes = tempAudioFile.readBytes()
         return try {
+            val fileSize = tempAudioFile.length()
+            require(fileSize in 1L..MAX_VOICE_FILE_BYTES) {
+                "Voice file size out of bounds: $fileSize bytes (max $MAX_VOICE_FILE_BYTES)"
+            }
+            require(durationMs in 0L..MAX_VOICE_DURATION_MS) {
+                "Voice duration out of bounds: $durationMs ms (max $MAX_VOICE_DURATION_MS)"
+            }
+            val id = UUID.randomUUID().toString()
+            val plaintextBytes = tempAudioFile.readBytes()
             CryptoWipe.useAndWipe(plaintextBytes) { bytes ->
                 val encrypted = AesGcmCipher.encrypt(bytes, keyProvider(), voiceAad(noteId, id))
                 EncryptedFileIO.writeAtomically(voiceFile(id), encrypted)
             }
             VoiceAttachment(
                 id = id,
-                durationMs = durationMs.coerceAtLeast(0L),
+                durationMs = durationMs,
                 createdAtMs = System.currentTimeMillis()
             )
         } finally {
@@ -146,9 +153,23 @@ class EncryptedMediaStore(
         note.voiceNotes.forEach { deleteVoice(it.id) }
     }
 
-    private fun imageFile(attachmentId: String): File = File(mediaDir, "img_$attachmentId.enc")
+    internal fun imageFile(attachmentId: String): File =
+        resolveAttachmentFile("img", attachmentId)
 
-    private fun voiceFile(attachmentId: String): File = File(mediaDir, "voice_$attachmentId.enc")
+    internal fun voiceFile(attachmentId: String): File =
+        resolveAttachmentFile("voice", attachmentId)
+
+    private fun resolveAttachmentFile(prefix: String, attachmentId: String): File {
+        require(ATTACHMENT_ID_REGEX.matches(attachmentId)) {
+            "Invalid attachment ID format"
+        }
+        val mediaDirCanonical = mediaDir.canonicalFile
+        val target = File(mediaDirCanonical, "${prefix}_$attachmentId.enc").canonicalFile
+        require(target.parentFile == mediaDirCanonical) {
+            "Attachment path escapes media directory"
+        }
+        return target
+    }
 
     private fun downscaleIfNeeded(source: Bitmap): Bitmap {
         val maxDim = maxOf(source.width, source.height)
@@ -219,6 +240,9 @@ class EncryptedMediaStore(
     }
 
     companion object {
+        const val MAX_VOICE_FILE_BYTES = 12L * 1024L * 1024L
+        const val MAX_VOICE_DURATION_MS = 15L * 60L * 1000L
+        private val ATTACHMENT_ID_REGEX = Regex("^[0-9a-fA-F-]{1,64}$")
         private const val MEDIA_KEY_ALIAS = "noctua_notas_media_key"
         private const val MAX_IMAGE_DIMENSION_PX = 1920
         private const val JPEG_QUALITY = 88

@@ -9,6 +9,43 @@ import com.noctuasilens.core.design.designsystem.NoctuaPersonality
 import com.noctuasilens.notas.domain.model.NotesSettings
 
 /**
+ * Tracks consecutive invalid PIN attempts and computes persisted exponential backoff cooldowns
+ * (5 invalid attempts -> 30s cooldown, doubling up to 15 min).
+ */
+data class PinBackoffState(
+    val failedAttempts: Int = 0,
+    val lockedUntilMs: Long = 0L
+) {
+    fun remainingCooldownMs(nowMs: Long): Long {
+        if (lockedUntilMs <= nowMs) return 0L
+        return (lockedUntilMs - nowMs).coerceAtMost(MAX_COOLDOWN_MS)
+    }
+
+    fun recordInvalid(nowMs: Long): PinBackoffState {
+        val nextAttempts = if (failedAttempts == Int.MAX_VALUE) Int.MAX_VALUE else failedAttempts + 1
+        val nextLockedUntil = if (nextAttempts >= MAX_FREE_ATTEMPTS) {
+            val exponent = (nextAttempts - MAX_FREE_ATTEMPTS).coerceAtMost(MAX_BACKOFF_EXPONENT)
+            val cooldown = (BASE_COOLDOWN_MS shl exponent).coerceAtMost(MAX_COOLDOWN_MS)
+            nowMs + cooldown
+        } else {
+            0L
+        }
+        return PinBackoffState(
+            failedAttempts = nextAttempts,
+            lockedUntilMs = nextLockedUntil
+        )
+    }
+
+    companion object {
+        const val MAX_FREE_ATTEMPTS = 5
+        const val BASE_COOLDOWN_MS = 30_000L
+        const val MAX_COOLDOWN_MS = 15L * 60_000L
+        private const val MAX_BACKOFF_EXPONENT = 5
+        val RESET = PinBackoffState(failedAttempts = 0, lockedUntilMs = 0L)
+    }
+}
+
+/**
  * Persists [NotesSettings] in private app [android.content.SharedPreferences].
  */
 class NotesSettingsStore(context: Context) {
@@ -73,6 +110,23 @@ class NotesSettingsStore(context: Context) {
         }
     }
 
+    fun loadPinBackoff(): PinBackoffState = PinBackoffState(
+        failedAttempts = prefs.getInt(KEY_PIN_FAILED_ATTEMPTS, 0).coerceAtLeast(0),
+        lockedUntilMs = prefs.getLong(KEY_PIN_LOCKED_UNTIL_MS, 0L).coerceAtLeast(0L)
+    )
+
+    fun savePinBackoff(state: PinBackoffState) {
+        prefs.edit(commit = true) {
+            if (state.failedAttempts == 0 && state.lockedUntilMs == 0L) {
+                remove(KEY_PIN_FAILED_ATTEMPTS)
+                remove(KEY_PIN_LOCKED_UNTIL_MS)
+            } else {
+                putInt(KEY_PIN_FAILED_ATTEMPTS, state.failedAttempts.coerceAtLeast(0))
+                putLong(KEY_PIN_LOCKED_UNTIL_MS, state.lockedUntilMs.coerceAtLeast(0L))
+            }
+        }
+    }
+
     fun save(settings: NotesSettings) {
         prefs.edit {
             putString(KEY_THEME_MODE, settings.themeMode.name)
@@ -95,5 +149,7 @@ class NotesSettingsStore(context: Context) {
         private const val KEY_ANTI_PEEPING_ENABLED = "anti_peeping_enabled"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
         private const val KEY_DURESS_PIN_RECORD = "duress_pin_record"
+        private const val KEY_PIN_FAILED_ATTEMPTS = "pin_failed_attempts"
+        private const val KEY_PIN_LOCKED_UNTIL_MS = "pin_locked_until_ms"
     }
 }
